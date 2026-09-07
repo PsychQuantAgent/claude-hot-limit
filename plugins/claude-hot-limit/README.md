@@ -16,6 +16,7 @@ Anthropic 的 **acceleration-limit / short-burst 節流**（429，以及 529
 | **session-fable-nudge** | SessionStart hook | **best-effort**：resume/compact 時若偵測到 fable session → 提醒 main-loop coordinator 在 fable 上貴且 guard 看不見，考慮 /model 切 sonnet（#24；fresh startup / mid-switch 抓不到，真解是 proxy #7）|
 | **rate-limit-proxy** | 選配 daemon | 本地 reverse proxy，擷取**真實** rate-limit header / usage，讓提醒用真實 budget（見「啟用 proxy」）|
 | **pacing-playbook** | skill | 設計期**引導**：fan-out 前讀的反 burst 規則與決策檢查表 |
+| **limiter-config** | skill | **操作型**：檢查/開關兩層停用旗標（`disabled` / `limiter-off`）、調門檻檔（`max-override` 等），供「撞牆也沒關係，先關掉」這類請求直接照做 |
 
 > 為什麼要 hook 不只 skill：當初的教訓是「**知道 batched 對、卻還是連開 4 個**」。
 > 純提醒擋不住熱頭上的自己；有牙齒的是會真的 block 的 hook。
