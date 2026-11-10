@@ -1016,6 +1016,149 @@ class FableWorkflowGateTest(unittest.TestCase):
         self.assertNotIn(self.F5_MARK, msg, "NUDGE=0 應關閉 F5 advisory，stdout=%r" % raw)
 
 
+class FableDispatchModelGateTest(unittest.TestCase):
+    """#38 — fable×Workflow gate 看的是「agent 會不會跑在 Fable 上」，不是「session 是不是 Fable」。
+
+    一個 agent 跑在 Fable 上：(1) 沒帶 model 而 session 是 Fable（繼承）；或 (2) model 是 fable
+    （字面值，或 args 裡某個值整串是 fable model id，例如 pai 的 agentModel）。讀不到 script、
+    或 script 裡數不到 agent()，照舊用 session model 判斷（fail-safe，不比 #18 寬）。"""
+
+    # pai-ensemble 的寫法：prompt 是帶括號的呼叫、選項物件跨行、model 是識別字（值來自 args.agentModel）
+    PAI_SHAPE = (
+        "const AGENT_MODEL = A.agentModel || 'opus'\n"
+        "for (const l of lenses) { thunks.push(() =>\n"
+        "  agent(reviewPrompt(profile, l, A, k), {\n"
+        "    schema: S,\n"
+        "    label: lbl(l, k),\n"
+        "    model: AGENT_MODEL,\n"
+        "  })) }\n"
+        "const r = await parallel(thunks)\n"
+        "const da = await agent(daPrompt(profile, r, A), { schema: S, label: 'da', model: AGENT_MODEL })\n"
+    )
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.account_dir = os.path.join(self.tmp.name, "account")
+        self.base = {
+            "CLAUDE_HOT_LIMIT_DATA": self.account_dir,
+            "CLAUDE_HOT_LIMIT_MAX": "999",
+            "CLAUDE_HOT_LIMIT_MIN_GAP": "0",
+        }
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _run(self, session_model, script=None, args=None, script_path=None):
+        tp = make_transcript(self.tmp.name, [session_model])
+        ti = {}
+        if script is not None:
+            ti["script"] = script
+        if script_path is not None:
+            ti["scriptPath"] = script_path
+        if args is not None:
+            ti["args"] = args
+        return run_hook(payload={"tool_name": "Workflow", "tool_input": ti, "transcript_path": tp},
+                        env_overrides=self.base)
+
+    # --- Fable session，agent 都帶非 fable 的 model → 放行 ---
+    def test_fable_session_all_agents_pinned_literal_allowed(self):
+        script = "await parallel([() => agent('a', {model: 'opus'}), () => agent('b', {model: 'sonnet'})])"
+        _, parsed, raw = self._run("claude-fable-5", script=script)
+        self.assertFalse(is_deny(parsed), "每個 agent 都帶非 fable model，不會跑在 Fable 上，不該擋，stdout=%r" % raw)
+
+    def test_fable_session_pai_shape_with_opus_args_allowed(self):
+        _, parsed, raw = self._run("claude-fable-5", script=self.PAI_SHAPE, args={"agentModel": "opus"})
+        self.assertFalse(is_deny(parsed), "pai 寫法 + agentModel opus 不該擋，stdout=%r" % raw)
+
+    def test_fable_session_pai_shape_from_script_path_allowed(self):
+        sp = os.path.join(self.tmp.name, "engine.js")
+        with open(sp, "w") as f:
+            f.write(self.PAI_SHAPE)
+        _, parsed, raw = self._run("claude-fable-5", script_path=sp, args={"agentModel": "opus"})
+        self.assertFalse(is_deny(parsed), "scriptPath 的 pai 寫法 + agentModel opus 不該擋，stdout=%r" % raw)
+
+    def test_args_as_json_string_is_parsed(self):
+        _, parsed, raw = self._run("claude-fable-5", script=self.PAI_SHAPE, args=json.dumps({"agentModel": "opus"}))
+        self.assertFalse(is_deny(parsed), "args 以 JSON 字串傳入也要讀得到，stdout=%r" % raw)
+
+    # --- Fable session，有 agent 沒帶 model → 會繼承 Fable → 擋 ---
+    def test_fable_session_one_unpinned_agent_denied(self):
+        script = "await parallel([() => agent('a', {model: 'opus'}), () => agent('b', {label: 'x'})])"
+        _, parsed, raw = self._run("claude-fable-5", script=script)
+        self.assertTrue(is_deny(parsed), "有一個 agent 沒帶 model，會繼承 Fable，應擋，stdout=%r" % raw)
+
+    def test_fable_session_agent_without_options_denied(self):
+        _, parsed, raw = self._run("claude-fable-5", script="const r = await agent('just a prompt')")
+        self.assertTrue(is_deny(parsed), "沒有選項物件的 agent 會繼承 Fable，應擋，stdout=%r" % raw)
+
+    def test_model_key_in_prompt_string_does_not_count(self):
+        # prompt 字串裡出現 model: 'opus' 不是 agent 的選項
+        _, parsed, raw = self._run("claude-fable-5", script="await agent(\"use model: 'opus' please\")")
+        self.assertTrue(is_deny(parsed), "字串裡的 model: 不算帶了 model，應擋，stdout=%r" % raw)
+
+    def test_quote_inside_regex_literal_does_not_hide_later_calls(self):
+        # pai-ensemble 2.26.0 實際的寫法：regex literal 裡有反引號與單引號；之後的 agent() 都要數得到
+        script = ("if (typeof d !== 'string' || /[\\u0000-\\u001f`']/.test(d) || x / 2 > y) { throw 1 }\n"
+                  "const r = await agent(p(a), {\n  model: AGENT_MODEL,\n})\n"
+                  "const s = await agent(q(b), { label: 'x' })\n")
+        _, parsed, raw = self._run("claude-fable-5", script=script, args={"agentModel": "opus"})
+        self.assertTrue(is_deny(parsed), "第二個 agent 沒帶 model，應擋（代表 regex 之後的呼叫都數到了），stdout=%r" % raw)
+        reason = parsed["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("1 個 agent() 沒帶 model", reason, "應數到 2 個呼叫、其中 1 個沒帶 model，stdout=%r" % raw)
+
+    def test_division_is_not_a_regex(self):
+        script = "const half = total / 2; const r = await agent('a', {model: 'opus'}) / 1"
+        _, parsed, raw = self._run("claude-fable-5", script=script)
+        self.assertFalse(is_deny(parsed), "除號不是 regex，之後的 agent 帶了 model，不該擋，stdout=%r" % raw)
+
+    def test_commented_out_call_is_ignored(self):
+        script = "// agent('old', {label: 'x'})\nawait agent('a', {model: 'haiku'})"
+        _, parsed, raw = self._run("claude-fable-5", script=script)
+        self.assertFalse(is_deny(parsed), "註解裡的 agent() 不算，stdout=%r" % raw)
+
+    # --- model 是 fable → 不論 session 都擋（新行為）---
+    def test_opus_session_agent_pinned_fable_denied(self):
+        _, parsed, raw = self._run("claude-opus-5-5", script="await agent('a', {model: 'claude-fable-5-2'})")
+        self.assertTrue(is_deny(parsed), "agent pin 到 fable，在任何 session 都會跑在 Fable 上，應擋，stdout=%r" % raw)
+
+    def test_opus_session_fable_through_args_denied(self):
+        _, parsed, raw = self._run("claude-opus-5-5", script=self.PAI_SHAPE, args={"agentModel": "fable"})
+        self.assertTrue(is_deny(parsed), "agentModel=fable 由 args 傳入，應擋，stdout=%r" % raw)
+
+    def test_opus_session_unpinned_agent_allowed(self):
+        _, parsed, raw = self._run("claude-opus-5-5", script="await agent('a')")
+        self.assertFalse(is_deny(parsed), "Opus session 沒帶 model 的 agent 繼承 opus，不是本 gate 的事，stdout=%r" % raw)
+
+    def test_fable_word_inside_long_arg_text_does_not_count(self):
+        # args 裡的長文字提到 fable 不是 model 值；只有整串是 fable model id 才算
+        _, parsed, raw = self._run("claude-opus-5-5", script=self.PAI_SHAPE,
+                                   args={"agentModel": "opus", "contextBlock": "this session ran on claude-fable-5 earlier"})
+        self.assertFalse(is_deny(parsed), "長文字裡提到 fable 不算，stdout=%r" % raw)
+
+    # --- 讀不到就照舊（fail-safe）---
+    def test_fable_session_no_script_falls_back_to_session_rule(self):
+        _, parsed, raw = self._run("claude-fable-5")
+        self.assertTrue(is_deny(parsed), "沒有 script 可讀時照舊用 session 判斷，應擋，stdout=%r" % raw)
+
+    def test_fable_session_script_without_agent_calls_falls_back(self):
+        _, parsed, raw = self._run("claude-fable-5", script="const run = globalThis['ag' + 'ent']; await run('x')")
+        self.assertTrue(is_deny(parsed), "數不到 agent() 時照舊用 session 判斷，應擋，stdout=%r" % raw)
+
+    def test_deny_reason_names_the_cause(self):
+        _, parsed, raw = self._run("claude-fable-5", script="await agent('b', {label: 'x'})")
+        reason = parsed["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("沒帶 model", reason, "deny 要說出是哪一種原因，stdout=%r" % raw)
+
+    def test_warn_mode_still_applies_when_agents_run_on_fable(self):
+        env = dict(self.base, CLAUDE_HOT_LIMIT_FABLE_WORKFLOW="warn")
+        tp = make_transcript(self.tmp.name, ["claude-opus-5-5"])
+        _, parsed, raw = run_hook(payload={"tool_name": "Workflow",
+                                           "tool_input": {"script": "await agent('a', {model: 'fable'})"},
+                                           "transcript_path": tp}, env_overrides=env)
+        self.assertFalse(is_deny(parsed), "warn 模式不擋，stdout=%r" % raw)
+        self.assertIn("systemMessage", parsed or {}, "warn 應有提醒，stdout=%r" % raw)
+
+
 class WorkflowFanoutAdvisoryTest(unittest.TestCase):
     """#19 — 依 Workflow fan-out 寬度給 dispatch-model 建議（顯示，不擋）。
 
@@ -1203,8 +1346,10 @@ class WorkflowFanoutAdvisoryTest(unittest.TestCase):
     # --- #20 verify-hardening（F4 value-aware + call-site-bound；F5 clamp；Codex uncertain）---
 
     def test_pinned_to_expensive_still_advises(self):
-        # F4 value-aware：pin 到貴 model（fable/opus）不算「已 pin cheap」→ 仍該提醒 pin sonnet
-        _, parsed, raw = run_hook(payload=self._wf(script=self._agents(4, model='claude-fable-5')), env_overrides=self.base)
+        # F4 value-aware：pin 到貴 model 不算「已 pin cheap」→ 仍該提醒 pin sonnet。
+        # #38 起 pin 到 fable 會被 fable gate 直接擋（不論 session），所以這裡用 opus 代表「貴但不是 fable」；
+        # pin 到 fable 且 gate 關掉時仍提醒，見 FableWorkflowGateTest.test_fable_pinned_gate_off_still_advises。
+        _, parsed, raw = run_hook(payload=self._wf(script=self._agents(4, model='claude-opus-4-8')), env_overrides=self.base)
         self.assertIn("sonnet", self._msg(parsed),
                       "pin 到貴 model 的寬 script 仍應建議 pin cheap，stdout=%r" % raw)
 

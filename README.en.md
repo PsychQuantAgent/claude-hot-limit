@@ -9,12 +9,12 @@ When Claude Code launches **agents or workflows**, this plugin prevents back-to-
 
 | Component | Type | What it does |
 |------|------|------|
-| **pacing-guard** | PreToolUse hook | Guards `Workflow`/`Agent` launch pacing at runtime: **hard deny** (burst over quota, Fable 5 opening a Workflow), **soft delay** (auto-sleep when launches are too close), **advisory only** (wide fan-out → suggest pinning a cheaper model; heat nudge when a bucket recently hit the wall) |
+| **pacing-guard** | PreToolUse hook | Guards `Workflow`/`Agent` launch pacing at runtime: **hard deny** (burst over quota, a Workflow whose agents would run on Fable), **soft delay** (auto-sleep when launches are too close), **advisory only** (wide fan-out → suggest pinning a cheaper model; heat nudge when a bucket recently hit the wall) |
 | **trip-recorder** | StopFailure hook | Automatically records wall hits (429/529) for threshold calibration |
 | **rate-limit-proxy** | Optional daemon | Local reverse proxy capturing real rate-limit headers (both the API-platform and Max/OAuth `unified-*` families) and token usage; SIGTERM graceful drain — deploy restarts via `proxy-launcher.py restart`; file rotation (rate-state archives fully preserved / proxy.log keeps one generation, #17) |
 | **pacing-playbook** | skill | Design-time anti-burst guidance and decision checklist |
 
-**What it intercepts / nudges** (i.e. "what will get in your way"): 🔴 hard deny = burst over quota, Fable 5 opening a Workflow; 🟡 soft delay = auto-sleep when two launches are too close; 🔵 advisory only = wide fan-out → pin sonnet, heat nudge for a recently-tripped bucket. Everything is fail-open and adjustable (or fully off) via env vars / file flags.
+**What it intercepts / nudges** (i.e. "what will get in your way"): 🔴 hard deny = burst over quota, a Workflow whose agents would run on Fable; 🟡 soft delay = auto-sleep when two launches are too close; 🔵 advisory only = wide fan-out → pin sonnet, heat nudge for a recently-tripped bucket. Everything is fail-open and adjustable (or fully off) via env vars / file flags.
 
 > Full behavior table + all parameters: [`plugins/claude-hot-limit/README.md`](./plugins/claude-hot-limit/README.md).
 

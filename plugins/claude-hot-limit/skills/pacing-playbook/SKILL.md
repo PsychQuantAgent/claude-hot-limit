@@ -74,7 +74,7 @@ agent:5 並行搜尋 + 15 抓取 + 每條 claim 三票查核)hook 完全看不�
 |------|------|
 | 寬(`parallel` / `pipeline`,或 **≥ 門檻**個 `agent()`——門檻預設 4、可調) | **pin 便宜 model**:`agent(..., {model:'sonnet'})`(或 `haiku`)。省 token、少撞牆 |
 | 窄(門檻以下的 sequential agent) | 用預設(繼承 session,通常 opus)可負擔 |
-| **Fable 5 session** | **別開 Workflow**——unpinned fan-out 全繼承 fable5(頂階)幾乎必炸;pacing-guard 已對此硬 `deny`(#18) |
+| **Fable session** | **Workflow 的每個 `agent()` 都帶非 fable 的 model**——沒帶的會繼承 Fable(頂階),N 並發幾乎必炸;pacing-guard 對「會有 agent 跑在 Fable 上」的 Workflow 硬 `deny`(#18、#38:看 agent 的 model,不看 session;agent pin 到 fable 在任何 session 都擋) |
 
 pacing-guard 在 launch Workflow 時會**顯示靜態估的 fan-out 寬度 + 提醒 pin**(#19;hook 只能顯示,
 改 model 的決定在你手上——同 `~/.claude/CLAUDE.md` 的 always-on doctrine)。「寬」的門檻(預設 ≥4 個

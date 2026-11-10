@@ -28,7 +28,7 @@ pacing-guard 掛在 `Workflow` 與 `Agent` 兩個 fan-out 入口的 **PreToolUse
 | 級別 | 行為 | 觸發條件 | 動作 | 可調 |
 |------|------|----------|------|------|
 | 🔴 **硬擋（deny）** | **Burst guard** | 滾動窗口（預設 10 分鐘）內**同一 model 桶**的啟動數 ≥ 門檻（單一值，預設 3；見下方註）| `permissionDecision: deny`，提示改串行／等回填／怎麼 override | `_MAX` / `_WINDOW` |
-| 🔴 **硬擋（deny）** | **Fable × Workflow gate** | **Fable 5（頂階/貴 model）session 開 `Workflow`** | 預設 `deny`（fan-out 的 unpinned agent 會繼承 fable5 → N 並發幾乎必撞 429/session-limit）| `_FABLE_WORKFLOW`（`deny`/`warn`/`off`）|
+| 🔴 **硬擋（deny）** | **Fable × Workflow gate** | **`Workflow` 會有 agent 跑在 Fable 上**：有 `agent()` 沒帶 model 而 session 是 Fable（繼承），或 `agent()` 的 model 是 fable（字面值，或由 `args` 傳入，例如 `agentModel: 'fable'`）。讀不到 script、或數不到 `agent()` 時，照 session 是不是 Fable 判斷（v1.24.0 起，#38）| 預設 `deny`（N 個並發 Fable agent 幾乎必撞 429/session-limit）| `_FABLE_WORKFLOW`（`deny`/`warn`/`off`）|
 | 🟡 **軟延遲（sleep）** | **Min-gap** | 距上一發 < 最小間隔（預設 20s）| 自動 `sleep` 補足間隔後**放行**（防 short-burst）| `_MIN_GAP` / `_SLEEP_CAP` |
 | 🔵 **只提醒（不擋）** | **Fan-out 寬度建議** | 寬 `Workflow`（`parallel`/`pipeline` 或 ≥ 門檻個 `agent()`，門檻預設 4）且未全 pin 便宜 model | `systemMessage` 建議在 script 裡把 `agent()` pin 到 sonnet/haiku，別繼承 session 貴 model | `_FANOUT_WIDE_MIN` |
 | 🔵 **只提醒（不擋）** | **Fable × Agent advisory** | **Fable 5 session 直接開 `Agent`** 且 subagent 沒 pin model（會繼承 fable5）| `systemMessage` 建議把 Agent 的 `model` 參數 pin 到 sonnet/haiku。單一 `Agent` 非 Workflow-scale fan-out → 不 deny；多個並行 Agent 的爆量由 burst guard 擋 | `_WORKFLOW_NUDGE` |
@@ -42,6 +42,7 @@ pacing-guard 掛在 `Workflow` 與 `Agent` 兩個 fan-out 入口的 **PreToolUse
 - **per-model 分桶（計數）**：Opus / Sonnet 5 / Sonnet 4.x / Haiku 是各自獨立的 rate-limit 桶（官方文檔證實），**計數**按 model 家族桶過濾——不同 model 的連發互不相剋。
 - **⚠️ 門檻是單一值、非各 model 實測上限**：`_MAX`（預設 3）/ `_MIN_GAP` / `_FANOUT_WIDE_MIN` 是**一組值套用到所有 model 桶**，不是各 model 量到的真實 acceleration limit。3 是保守的 burst-pacing 起始值（真實 rate limit 各 model 不同）。要按 model 精細調不同門檻，目前 plugin 不支援（只能手動整組調，或改 model 前後改 env）；per-model 門檻是可能的 roadmap。
 - 單一 `Agent`（非 fan-out）不受 Fable gate / 寬度建議影響；只有 `Workflow` 觸發那兩條。
+- **Fable gate 看的是 agent 跑在哪個 model，不是 session**（v1.24.0，#38）：Fable session 裡每個 `agent()` 都帶非 fable 的 model（`model: 'opus'`，或像 pai-ensemble 的 `model: AGENT_MODEL` 配上 `args.agentModel: 'opus'`）就放行；反過來，Opus／Sonnet session 開一個 agent pin 到 fable 的 `Workflow` 會被擋（v1.23 以前放行）。帶了 model 但不是字面值（識別字、運算式）算「有帶」——那個值若在執行期是 `undefined`，agent 仍會繼承 session model，這一點 hook 靜態看不出來。
 
 帳本存在 **帳號級固定路徑** `~/.cache/claude-hot-limit/launches.jsonl`，**所有安裝來源 / 並發
 session 共用同一本**（flock 序列化）——因為 acceleration limit 是 account 級的，必須全帳號一起數
@@ -149,7 +150,7 @@ proxy，閂鎖檔就沒有任何程序會清它。因此 **pacing-guard 會忽�
 | `CLAUDE_HOT_LIMIT_MAX` | `3` | 窗口內允許的啟動數（第 MAX+1 發被擋）。**單一值套用到所有 model 桶**、保守起始值，非各 model 實測上限——按你常用 model 的實際節流表現自行調整 |
 | `CLAUDE_HOT_LIMIT_MIN_GAP` | `20` | 兩發最小間隔秒數 |
 | `CLAUDE_HOT_LIMIT_SLEEP_CAP` | `45` | hook 內單次 sleep 上限 |
-| `CLAUDE_HOT_LIMIT_FABLE_WORKFLOW` | `deny` | Fable 5 開 `Workflow` 的處置：`deny`（硬擋）/ `warn`（只警告仍記帳）/ `off`（關閉此 gate） |
+| `CLAUDE_HOT_LIMIT_FABLE_WORKFLOW` | `deny` | `Workflow` 會有 agent 跑在 Fable 上時的處置：`deny`（硬擋）/ `warn`（只警告仍記帳）/ `off`（關閉此 gate） |
 | `CLAUDE_HOT_LIMIT_FANOUT_WIDE_MIN` | `4` | fan-out 寬度建議判「寬」的 `agent()` 數門檻 |
 | `CLAUDE_HOT_LIMIT_WORKFLOW_NUDGE` | `1` | 設 `0` 關閉「寬度建議 + heat nudge」兩條提醒 |
 | `CLAUDE_HOT_LIMIT_DATA` | `~/.cache/claude-hot-limit` | 帳號級帳本位置（覆寫用） |
@@ -165,7 +166,7 @@ env var 對已在跑的 session 不會 hot-reload；檔案旗標**每次 hook �
 echo 5 > ~/.cache/claude-hot-limit/max-override          # 臨時把 MAX 調成 5（優先於 _MAX）
 echo 6 > ~/.cache/claude-hot-limit/fanout-wide-min       # 把 fan-out「寬」門檻調成 6（優先於 _FANOUT_WIDE_MIN）
 echo 0 > ~/.cache/claude-hot-limit/min-gap-override      # 臨時取消 min-gap
-echo off > ~/.cache/claude-hot-limit/fable-workflow      # 臨時放行 Fable×Workflow（優先於 _FABLE_WORKFLOW）
+echo off > ~/.cache/claude-hot-limit/fable-workflow      # 臨時放行「agent 跑在 Fable 上」的 Workflow（優先於 _FABLE_WORKFLOW）
 rm ~/.cache/claude-hot-limit/max-override                # 移除 → 回到 env var / 預設
 ```
 

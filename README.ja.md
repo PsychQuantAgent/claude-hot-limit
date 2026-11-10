@@ -9,12 +9,12 @@ Claude Code が **agents や workflows** を起動する際、連発バースト
 
 | コンポーネント | 種類 | 役割 |
 |------|------|------|
-| **pacing-guard** | PreToolUse hook | `Workflow`/`Agent` の起動ペースを実行時に守る：**ハードブロック**（バースト超過、Fable 5 での Workflow 起動）、**ソフト遅延**（間隔が近すぎる場合の自動 sleep）、**注意喚起のみ**（広い fan-out には安価な model の pin を提案、bucket が熱いときの heat nudge）|
+| **pacing-guard** | PreToolUse hook | `Workflow`/`Agent` の起動ペースを実行時に守る：**ハードブロック**（バースト超過、agent が Fable で動く Workflow）、**ソフト遅延**（間隔が近すぎる場合の自動 sleep）、**注意喚起のみ**（広い fan-out には安価な model の pin を提案、bucket が熱いときの heat nudge）|
 | **trip-recorder** | StopFailure hook | 壁への激突（429/529）を自動記録し、しきい値のキャリブレーションに使う |
 | **rate-limit-proxy** | 任意の daemon | ローカル reverse proxy。本物の rate-limit header（API-platform 系 + Max/OAuth `unified-*` 系の両ファミリー）と token usage を採取；SIGTERM graceful drain——デプロイ時の再起動は `proxy-launcher.py restart`；ファイル rotation（rate-state はアーカイブ全保存 / proxy.log は一世代のみ、#17）|
 | **pacing-playbook** | skill | 設計段階のアンチバースト・ガイドと意思決定チェックリスト |
 
-**何をブロック／注意喚起するか**：🔴 ハードブロック＝バースト超過 deny、Fable 5 での Workflow deny；🟡 ソフト遅延＝連発が近すぎる場合の自動 sleep；🔵 注意喚起のみ＝広い fan-out には sonnet の pin を提案、最近壁に当たった bucket の heat nudge。すべて fail-open で、env / ファイルフラグで調整・無効化できます。
+**何をブロック／注意喚起するか**：🔴 ハードブロック＝バースト超過 deny、agent が Fable で動く Workflow の deny；🟡 ソフト遅延＝連発が近すぎる場合の自動 sleep；🔵 注意喚起のみ＝広い fan-out には sonnet の pin を提案、最近壁に当たった bucket の heat nudge。すべて fail-open で、env / ファイルフラグで調整・無効化できます。
 
 > プラグインの完全な挙動表とすべてのパラメータは [`plugins/claude-hot-limit/README.md`](./plugins/claude-hot-limit/README.md) を参照。
 

@@ -346,6 +346,177 @@ def estimate_workflow_fanout(tool_input):
         return None
 
 
+def _workflow_script_source(tool_input):
+    """Workflow 的 script 原始碼（inline `script` 優先，否則 bounded 讀 `scriptPath`）。讀不到 → None。"""
+    script = tool_input.get("script")
+    if isinstance(script, str) and script:
+        return script
+    sp = tool_input.get("scriptPath")
+    if isinstance(sp, str) and sp:
+        try:
+            if os.path.isfile(sp):
+                with open(sp, "rb") as f:
+                    return f.read(_WORKFLOW_SCRIPT_MAX_BYTES).decode("utf-8", "replace")
+        except Exception:
+            return None
+    return None
+
+
+def _mask_js(src):
+    """#38：回傳 (code, masked)，兩者與 src 等長、位置一一對應。
+    code   = 註解換成空白，字串保留（才讀得到 model 的字面值）；
+    masked = 註解與字串內容都換成空白（找 `agent(`、括號、`model:` 用，字串裡的同名字不算）。
+    手寫的單趟掃描，不是完整 lexer：template 裡的 `${}` 當成字串內容（不看）。regex literal 依前一個
+    非空白字元判斷（運算子、左括號、逗號、行首或 return/typeof 這類關鍵字之後的 `/`），內容同字串處理 ——
+    regex 裡的引號、反引號不得被當成字串開頭（pai-ensemble 2.26.0 第 1081 行就有一個，曾讓整份引擎
+    後半段被遮掉、數到 0 個 agent()）。"""
+    code, masked = list(src), list(src)
+    i, n = 0, len(src)
+    prev = ""        # 前一個非空白、非註解的字元
+    word = ""        # 前一個識別字（判斷 return / typeof 之後的 `/`）
+    while i < n:
+        c = src[i]
+        if c == "/" and i + 1 < n and src[i + 1] not in "/*" and (
+                prev == "" or prev in "(,=:[!&|?{};+-*%<>~^" or word in ("return", "typeof", "case", "in", "of", "void", "delete", "throw")):
+            k, in_class = i + 1, False
+            while k < n and src[k] != "\n":
+                if src[k] == "\\":
+                    k += 2
+                    continue
+                if src[k] == "[":
+                    in_class = True
+                elif src[k] == "]":
+                    in_class = False
+                elif src[k] == "/" and not in_class:
+                    break
+                k += 1
+            for j in range(i + 1, min(k, n)):
+                masked[j] = " "
+            i, prev, word = k + 1, "/", ""
+            continue
+        if c == "/" and i + 1 < n and src[i + 1] in "/*":
+            end = src.find("\n", i) if src[i + 1] == "/" else src.find("*/", i + 2)
+            end = n if end < 0 else (end if src[i + 1] == "/" else end + 2)
+            for k in range(i, end):
+                if src[k] != "\n":
+                    code[k] = masked[k] = " "
+            i = end
+            continue
+        if c in "'\"`":
+            k = i + 1
+            while k < n and src[k] != c:
+                if src[k] == "\\":
+                    k += 1
+                elif src[k] == "\n" and c != "`":
+                    break
+                k += 1
+            for j in range(i + 1, min(k, n)):
+                if src[j] != "\n":
+                    masked[j] = " "
+            i, prev, word = k + 1, c, ""
+            continue
+        if not c.isspace():
+            if c.isalnum() or c in "_$":
+                j = i
+                while j < n and (src[j].isalnum() or src[j] in "_$"):
+                    j += 1
+                word, prev, i = src[i:j], src[j - 1], j
+                continue
+            prev, word = c, ""
+        i += 1
+    return "".join(code), "".join(masked)
+
+
+_AGENT_CALL_RE = re.compile(r"\b(?:sub_agent|agent)\s*\(")
+_MODEL_KEY_RE = re.compile(r"""(?:^|[{,\s])['"]?model['"]?\s*:\s*""")
+_FABLE_ID_RE = re.compile(r"^(?:claude-)?fable(?:-[\w.\[\]-]*)?$", re.IGNORECASE)
+
+
+def _is_fable_id(v):
+    """整串就是 fable model id（`fable`、`claude-fable-5-2`、`claude-fable-5[1m]`）。長文字裡提到不算。"""
+    return isinstance(v, str) and bool(_FABLE_ID_RE.match(v.strip()))
+
+
+def _args_name_fable(args):
+    """args 裡有沒有任何一個值整串是 fable model id（遞迴；args 可能是 JSON 字串）。"""
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except Exception:
+            return _is_fable_id(args)
+    stack = [args]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, dict):
+            stack.extend(v.values())
+        elif isinstance(v, (list, tuple)):
+            stack.extend(v)
+        elif _is_fable_id(v):
+            return True
+    return False
+
+
+def workflow_dispatch_models(tool_input):
+    """#38 — 這個 Workflow 的 agent 各跑在哪個 model 上（靜態估）。回傳 dict 或 None（讀不到 script）。
+
+    {"calls": agent() 呼叫數, "inherit": 沒帶 model 的呼叫數（會繼承 session model）,
+     "fable_literal": 有呼叫的 model 字面值是 fable, "fable_args": args 裡有值整串是 fable model id}
+
+    帶了 model 但不是字面值（`model: AGENT_MODEL`、`model: A.m`）算「有帶」：值由 script 決定，不繼承。
+    已知的漏洞（接受）：那個運算式在執行期是 undefined 時會繼承 session model —— pai／IDD 的
+    `agentModel` 會驗證並預設成 opus，所以它們沒有這個問題。"""
+    if not isinstance(tool_input, dict):
+        return None
+    src = _workflow_script_source(tool_input)
+    if not src:
+        return None
+    try:
+        code, masked = _mask_js(src)
+        calls = inherit = 0
+        fable_literal = False
+        for m in _AGENT_CALL_RE.finditer(masked):
+            # 找對應的右括號（masked 裡字串與註解已清空，括號計數不會被它們干擾）
+            depth, k = 1, m.end()
+            while k < len(masked) and depth:
+                if masked[k] in "([{":
+                    depth += 1
+                elif masked[k] in ")]}":
+                    depth -= 1
+                k += 1
+            calls += 1
+            span_m, span_c = masked[m.end():k - 1], code[m.end():k - 1]
+            km = _MODEL_KEY_RE.search(span_m)
+            if not km:
+                inherit += 1
+                continue
+            value = span_c[km.end():].lstrip()
+            if value[:1] in "'\"`":
+                end = value.find(value[0], 1)
+                if _is_fable_id(value[1:end if end > 0 else None]):
+                    fable_literal = True
+        return {"calls": calls, "inherit": inherit, "fable_literal": fable_literal,
+                "fable_args": _args_name_fable(tool_input.get("args"))}
+    except Exception:
+        return None
+
+
+def fable_dispatch_reason(tool_input, session_model):
+    """#38 — 這個 Workflow 會不會有 agent 跑在 Fable 上；會的話回傳原因字串，不會回 None。
+
+    讀不到 script、或數不到任何 agent() → 照 #18 的舊判準（session 是 Fable 就算），不比舊行為寬。"""
+    info = workflow_dispatch_models(tool_input)
+    if info is None or info["calls"] == 0:
+        return ("讀不到 script 裡的 agent()，照 session model 判斷：Fable session 的 agent 預設會繼承 Fable"
+                if is_fable(session_model) else None)
+    if info["fable_literal"]:
+        return "script 裡有 agent() 的 model 是 fable"
+    if info["fable_args"]:
+        return "args 裡有值是 fable model（例如 agentModel），會傳給 agent() 當 model"
+    if info["inherit"] and is_fable(session_model):
+        return ("%d 個 agent() 沒帶 model，會繼承這個 Fable session 的 model" % info["inherit"])
+    return None
+
+
 def recent_heat(data_dir, window, now, model=None):
     """讀 trip-recorder 落地的 trips-raw.jsonl，回傳 window 內「撞牆 episode」資訊。
 
@@ -719,7 +890,9 @@ def main():
     # fable5（頂階/貴）× N 並發 = 瞬間 token/session-limit 炸（idd-verify #205 失效模式）。
     # 放在 model 偵測後、flock critical section 前 → 不碰 ledger、deny 不記錄被擋這發、第一發就擋、
     # 無條件於 burst/heat。CLAUDE_HOT_LIMIT_OFF / disabled flag 都在其上已 allow_silent → 天然 bypass。
-    if tool_name == "Workflow" and is_fable(model):
+    fable_reason = (fable_dispatch_reason(payload.get("tool_input"), model)
+                    if tool_name == "Workflow" else None)
+    if fable_reason:
         # 檔案 override 優先於 env（#18 verify F2）：env 對 running session 不 hot-reload，
         # 被擋的人才能靠 `echo off > <data_dir>/fable-workflow` 當場放行、免重開 session。
         mode = file_override_str(
@@ -731,16 +904,16 @@ def main():
             # #18 verify F1：攜帶訊息 fall-through（不早退）——讓 ledger 記錄、min-gap、#19
             # fan-out advisory 全照跑。早退版本讓 warn 反而比 off 更沒保護（3-reviewer 收斂）。
             fable_warn_msg = (
-                "[claude-hot-limit] ⚠️ Fable 5 session 開 Workflow。Workflow fan out 大量並發 "
-                "subagent，沒 pin model 的 agent() 會繼承 fable5（頂階 model）→ 很可能撞 "
-                "429/session-limit（見 #205）。建議：/model 切 sonnet/opus，或在 script 裡把每個 "
-                "agent() pin model（agent(..., {'model':'sonnet'})）。"
+                "[claude-hot-limit] ⚠️ 這個 Workflow 會有 agent 跑在 Fable 上（%s）。"
+                "Workflow fan out 大量並發 subagent，N 個並發 Fable agent 很可能撞 "
+                "429/session-limit（見 #205）。建議：每個 agent() 都帶非 fable 的 model"
+                "（agent(..., {'model':'opus'})），args 裡也不要傳 fable。" % fable_reason
             )
         else:  # "deny"（預設）或任何不認得的值 → fail-safe deny（config 打錯給保護值，不 crash）
             reason = (
-                "[claude-hot-limit] FABLE×WORKFLOW GUARD — 你在 Fable 5 session 開 Workflow。"
-                "Workflow fan out 大量並發 subagent，沒 pin model 的 agent() 會繼承 fable5"
-                "（頂階/貴 model）→ N 個並發頂階 agent 很可能撞 429/session-limit（見 #205）。"
+                "[claude-hot-limit] FABLE×WORKFLOW GUARD — 這個 Workflow 會有 agent 跑在 Fable 上："
+                "%s。Workflow fan out 大量並發 subagent，N 個並發 Fable（頂階/貴 model）agent "
+                "很可能撞 429/session-limit（見 #205）。" % fable_reason
             )
             if mode and mode != "deny":
                 # #18 verify F3：點名打錯的值，讓使用者分辨「typo → fail-safe deny」vs「預設 deny」。
@@ -752,8 +925,9 @@ def main():
                 reason,
                 # #18 verify F2：逃生門指到「每次 hook 重讀」的檔案，本 session 立即生效、免重開。
                 "怎麼辦（擇一）:\n"
-                "  1. /model 切到便宜 model（sonnet / opus）再開 Workflow。\n"
-                "  2. 在 script 裡把每個 agent() 都 pin model：agent(..., {{'model':'sonnet'}})。\n"
+                "  1. 讓每個 agent() 都帶非 fable 的 model：agent(..., {{'model':'opus'}})；"
+                "args 裡傳給 agent 的 model（例如 agentModel）也不要是 fable。\n"
+                "  2. 在 Fable session、而 script 讀不到或有 agent() 沒帶 model 時：/model 切到 opus / sonnet 再開。\n"
                 "  3. 確定要放行（本 session 立即生效、免重開）:\n"
                 "       echo warn > {ff}   # 只警告、仍記帳\n"
                 "       echo off  > {ff}   # 關閉此 gate\n"
