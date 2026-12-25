@@ -41,10 +41,12 @@ Anthropic 的 **acceleration-limit / short-burst 節流**（429，以及 529
 /plugin marketplace add PsychQuant/claude-hot-limit
 
 # 2. 安裝 plugin
-/plugin install claude-hot-limit@claude-hot-limit
+/plugin install hot-limit@claude-hot-limit
 ```
 
-更新：`/plugin marketplace update claude-hot-limit` → `/plugin update claude-hot-limit@claude-hot-limit`。
+更新：`/plugin marketplace update claude-hot-limit` → `/plugin update hot-limit@claude-hot-limit`。
+
+> plugin 原名 `claude-hot-limit`。Claude Code 把 `claude-` 開頭的 plugin 名稱保留給 Anthropic，所以改名為 `hot-limit`；marketplace 與存放庫的名稱不變。更新 marketplace 後，在使用者或本機範圍啟用中的 plugin 會自動換成新名稱；裝在專案範圍的要執行 `claude plugin install hot-limit@claude-hot-limit --scope project`，停用中的要重新啟用才會換。`~/.cache/claude-hot-limit` 與 `CLAUDE_HOT_LIMIT_*` 設定照舊。
 
 ## 倉庫結構
 

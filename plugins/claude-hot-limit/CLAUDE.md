@@ -50,7 +50,7 @@ acceleration-limit / short-burst 節流（429 / 529）。
 
 - 跑測試：`python3 tests/test_pacing_guard.py`（黑箱行為測試，stdlib only，pytest 亦可 discover）。
 - 本地測試：`claude --plugin-dir ./plugins/claude-hot-limit`
-- 發版（standalone repo 自帶 marketplace）：bump `plugin.json` + 根 `marketplace.json` version → push → 使用者 `/plugin update claude-hot-limit@claude-hot-limit`。
+- 發版（standalone repo 自帶 marketplace）：bump `plugin.json` + 根 `marketplace.json` version → push → 使用者 `/plugin update hot-limit@claude-hot-limit`。
 
 ## 誠實邊界
 
