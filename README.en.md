@@ -40,10 +40,12 @@ denies tool launches while printing why.
 /plugin marketplace add PsychQuant/claude-hot-limit
 
 # 2. Install the plugin
-/plugin install claude-hot-limit@claude-hot-limit
+/plugin install hot-limit@claude-hot-limit
 ```
 
-Update: `/plugin marketplace update claude-hot-limit` → `/plugin update claude-hot-limit@claude-hot-limit`.
+Update: `/plugin marketplace update claude-hot-limit` → `/plugin update hot-limit@claude-hot-limit`.
+
+> The plugin used to be called `claude-hot-limit`. Claude Code reserves plugin names that start with `claude-` for Anthropic, so it is now `hot-limit`; the marketplace and the repository keep their name. An installed copy changes to the new name after the marketplace is updated. `~/.cache/claude-hot-limit` and the `CLAUDE_HOT_LIMIT_*` settings stay as they are.
 
 ## Repository layout
 

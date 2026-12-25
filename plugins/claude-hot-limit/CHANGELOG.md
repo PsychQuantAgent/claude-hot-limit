@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.0
+
+- plugin 改名為 `hot-limit`（原名 `claude-hot-limit`）：Claude Code 保留 `claude-` 開頭的 plugin 名稱，`claude plugin validate` 因此失敗。已安裝的人更新 marketplace 後自動換成新名稱。skill 的前綴改成 `/hot-limit:…`；hook、proxy、`~/.cache/claude-hot-limit` 與 `CLAUDE_HOT_LIMIT_*` 都沒有變。
+
 ## 1.19.0
 
 - **feat（rejected-aware admission hold，#7 Phase 2 v1）**：proxy 從純觀測跨出第一步主動干預——**opt-in** admission gate（`RATE_LIMIT_PROXY_SCHEDULE=1`）：`_handle()` 送 upstream 前讀 in-memory 帳號級快照 `_LAST_UNIFIED`（每筆 response 的 `rl_unified_5h_*` 順手更新，零檔案 I/O、不與 #17 rotation 交互），`5h_status=rejected` ∧ reset 在 `RATE_LIMIT_PROXY_SCHED_HOLD_CAP`（float 秒，預設 **90**、上限箝 **240**、≤0 停用、壞值回預設）內 → **hold 到 reset+0.5s 再轉發**（把「必然 429」換成「等一下就 200」，消 retry storm、省 upstream 浪費）；reset 更遠 → 立即轉發（不超長 hold 綁架流量）。

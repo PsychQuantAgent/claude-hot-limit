@@ -40,10 +40,12 @@ pacing-guard がツール呼び出しをブロックして理由を表示しま�
 /plugin marketplace add PsychQuant/claude-hot-limit
 
 # 2. プラグインをインストール
-/plugin install claude-hot-limit@claude-hot-limit
+/plugin install hot-limit@claude-hot-limit
 ```
 
-更新：`/plugin marketplace update claude-hot-limit` → `/plugin update claude-hot-limit@claude-hot-limit`。
+更新：`/plugin marketplace update claude-hot-limit` → `/plugin update hot-limit@claude-hot-limit`。
+
+> プラグインの旧名は `claude-hot-limit` です。Claude Code は `claude-` で始まるプラグイン名を Anthropic 用に予約しているため、`hot-limit` に改名しました。マーケットプレイスとリポジトリの名前は変わりません。インストール済みの場合は、マーケットプレイスの更新後に自動で新しい名前に切り替わります。`~/.cache/claude-hot-limit` と `CLAUDE_HOT_LIMIT_*` の設定はそのままです。
 
 ## リポジトリ構成
 
