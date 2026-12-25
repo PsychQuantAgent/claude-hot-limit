@@ -2,7 +2,7 @@
 
 ## 2.0.0
 
-- plugin 改名為 `hot-limit`（原名 `claude-hot-limit`）：Claude Code 保留 `claude-` 開頭的 plugin 名稱，`claude plugin validate` 因此失敗。已安裝的人更新 marketplace 後自動換成新名稱。skill 的前綴改成 `/hot-limit:…`；hook、proxy、`~/.cache/claude-hot-limit` 與 `CLAUDE_HOT_LIMIT_*` 都沒有變。
+- plugin 改名為 `hot-limit`（原名 `claude-hot-limit`）：Claude Code 保留 `claude-` 開頭的 plugin 名稱，`claude plugin validate` 因此失敗。更新 marketplace 後，在使用者或本機範圍啟用中的會自動換成新名稱；專案範圍的要用新名稱重裝一次，停用中的要重新啟用才會換。skill 的前綴改成 `/hot-limit:…`；hook、proxy、`~/.cache/claude-hot-limit` 與 `CLAUDE_HOT_LIMIT_*` 都沒有變。
 
 ## 1.19.0
 

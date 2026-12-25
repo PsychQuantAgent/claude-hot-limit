@@ -45,7 +45,7 @@ pacing-guard がツール呼び出しをブロックして理由を表示しま�
 
 更新：`/plugin marketplace update claude-hot-limit` → `/plugin update hot-limit@claude-hot-limit`。
 
-> プラグインの旧名は `claude-hot-limit` です。Claude Code は `claude-` で始まるプラグイン名を Anthropic 用に予約しているため、`hot-limit` に改名しました。マーケットプレイスとリポジトリの名前は変わりません。インストール済みの場合は、マーケットプレイスの更新後に自動で新しい名前に切り替わります。`~/.cache/claude-hot-limit` と `CLAUDE_HOT_LIMIT_*` の設定はそのままです。
+> プラグインの旧名は `claude-hot-limit` です。Claude Code は `claude-` で始まるプラグイン名を Anthropic 用に予約しているため、`hot-limit` に改名しました。マーケットプレイスとリポジトリの名前は変わりません。マーケットプレイスの更新後、ユーザーまたはローカルのスコープで有効なプラグインは自動で新しい名前に切り替わります。プロジェクトのスコープでは `claude plugin install hot-limit@claude-hot-limit --scope project` を実行してください。無効にしているプラグインは、有効にした時点で切り替わります。`~/.cache/claude-hot-limit` と `CLAUDE_HOT_LIMIT_*` の設定はそのままです。
 
 ## リポジトリ構成
 
